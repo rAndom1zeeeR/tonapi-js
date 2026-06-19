@@ -1,8 +1,8 @@
-# @random1ze/ton-api-adapter
+# @ton-api/ton-adapter
 
 ## Overview
 
-`@random1ze/ton-api-adapter` is an adapter that enables integration between
+`@ton-api/ton-adapter` is an adapter that enables integration between
 [TonApi client](https://www.npmjs.com/package/@ton-api/client) and the
 [@ton/ton](https://www.npmjs.com/package/@ton/ton) and
 [@ton/core](https://www.npmjs.com/package/@ton/core) libraries. This adapter allows developers to
@@ -21,11 +21,11 @@ tools.
 Install the package and its peer dependency using npm, yarn, or pnpm:
 
 ```sh
-npm install @random1ze/ton-api-client @random1ze/ton-api-adapter
+npm install @ton-api/client @ton-api/ton-adapter
 # or
-yarn add @random1ze/ton-api-client @random1ze/ton-api-adapter
+yarn add @ton-api/client @ton-api/ton-adapter
 # or
-pnpm add @random1ze/ton-api-client @random1ze/ton-api-adapter
+pnpm add @ton-api/client @ton-api/ton-adapter
 ```
 
 ## Quick Start
@@ -36,7 +36,7 @@ Here's a basic example to get you started:
 import { SendMode, WalletContractV5R1, internal } from '@ton/ton';
 import { mnemonicNew, mnemonicToPrivateKey } from '@ton/crypto';
 import { TonApiClient } from '@ton-api/client';
-import { ContractAdapter } from '@random1ze/ton-api-adapter';
+import { ContractAdapter } from '@ton-api/ton-adapter';
 
 // Initialize TonApi client
 const ta = new TonApiClient({

@@ -6,6 +6,5 @@ export default defineConfig({
     format: ['cjs', 'esm'],
     dts: true,
     sourcemap: true,
-    clean: true,
-    external: ['@ton/core', '@random1ze/ton-api-client']
+    clean: true
 })

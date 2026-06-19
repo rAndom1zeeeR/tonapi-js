@@ -23,7 +23,7 @@ import {
     AccountStatus,
     TonApiHttpError,
     TonApiClient
-} from '@random1ze/ton-api-client';
+} from '@ton-api/client';
 import { Buffer } from 'buffer';
 
 export class ContractAdapter {
