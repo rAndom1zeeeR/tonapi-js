@@ -15,6 +15,7 @@ tags:
     externalDocs:
       description: Additional documentation
       url: https://docs.tonconsole.com/tonapi/rest-api/accounts
+  - name: Migration
   - name: NFT
     externalDocs:
       description: Additional documentation
@@ -631,6 +632,53 @@ paths:
                     type: boolean
         default:
           $ref: '#/components/responses/Error'
+  /v2/migration/wallets:
+    post:
+      description: Get migratable assets value (TON balance, jettons with prices, NFT count) for several wallets at once.
+      operationId: getMigrationWallets
+      tags:
+        - Migration
+      parameters:
+        - $ref: '#/components/parameters/currenciesQuery'
+      requestBody:
+        $ref: '#/components/requestBodies/AccountIDs'
+      responses:
+        '200':
+          description: migratable value per requested wallet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationWallets'
+        default:
+          $ref: '#/components/responses/Error'
+  /v2/migration/prepare:
+    post:
+      description: Prepare ordered signable transactions that migrate every asset from `from` to `to`.
+      operationId: prepareMigration
+      tags:
+        - Migration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MigrationPrepareRequest'
+      responses:
+        '200':
+          description: ordered transactions to sign and broadcast
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationPrepareResponse'
+        '409':
+          description: |
+            the migration is prepared but not executable as-is — see `error_code`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationPrepareConflict'
+        default:
+          $ref: '#/components/responses/Error'
   /v2/accounts/_bulk:
     post:
       description: Get human-friendly information about several accounts without low-level details.
@@ -826,7 +874,7 @@ paths:
         - in: query
           name: indirect_ownership
           required: false
-          description: Selling nft items in ton implemented usually via transfer items to special selling account. This option enables including items which owned not directly.
+          description: Selling nft items in TON implemented usually via transfer items to special selling account. This option enables including items which owned not directly.
           schema:
             type: boolean
             default: false
@@ -1531,12 +1579,20 @@ paths:
             minimum: 1
         - name: offset
           in: query
+          description: 'Deprecated: pagination is based on a daily snapshot, so some new jettons may not appear yet. Use `last_account_id` for real-time pagination instead.'
           schema:
             type: integer
             format: int32
             default: 0
             example: 10
             minimum: 0
+        - name: last_account_id
+          in: query
+          description: Cursor for pagination, always resolved live. Pass the `metadata.address` of the last jetton master from the previous page to get the next page. Preferred over `offset`.
+          schema:
+            type: string
+            format: address
+            example: 0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621
       responses:
         '200':
           description: a list of jettons
@@ -1591,12 +1647,30 @@ paths:
         - $ref: '#/components/parameters/limitQuery'
         - in: query
           name: offset
+          description: used only with sort_by=balance; has limit of 9000 rows
           required: false
           schema:
             type: integer
             default: 0
             minimum: 0
-            maximum: 9000
+        - in: query
+          name: sort_by
+          required: false
+          schema:
+            type: string
+            description: address allows unlimited pagination via last_account_id cursor, balance sorting allow getting top holders
+            default: balance
+            enum:
+              - balance
+              - address
+        - in: query
+          name: last_account_id
+          description: 'used only with sort_by=address: the account_id of the last holder from the previous page, to fetch the next page after it'
+          required: false
+          schema:
+            type: string
+            format: address
+            example: 0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621
       responses:
         '200':
           description: jetton's holders
@@ -1983,7 +2057,7 @@ paths:
           $ref: '#/components/responses/Error'
   /v2/rates/markets:
     get:
-      description: Get the TON price from markets
+      description: Get the Gram price from markets
       operationId: getMarketsRates
       tags:
         - Rates
@@ -3465,7 +3539,7 @@ components:
     currenciesQuery:
       in: query
       name: currencies
-      description: accept ton and all possible fiat currencies, separated by commas
+      description: accept gram and all possible fiat currencies, separated by commas
       required: false
       explode: false
       schema:
@@ -3473,7 +3547,7 @@ components:
         items:
           type: string
         example:
-          - ton
+          - gram
           - usd
           - rub
     supportedExtensions:
@@ -3551,6 +3625,11 @@ components:
               boc:
                 type: string
                 format: cell
+              address_override:
+                type: string
+                format: address
+                description: Override the destination wallet address extracted from the BoC. Useful when the BoC was signed with a throwaway key and the real wallet address must be emulated against.
+                example: 0:97146a46acc2654y27947f14c4a4b14273e954f78bc017790b41208b0043200b
               params:
                 type: array
                 description: additional per account configuration
@@ -4845,9 +4924,9 @@ components:
       required:
         - bridge_burn_fee
         - bridge_mint_fee
-        - wallet_min_tons_for_storage
+        - wallet_min_gram_for_storage
         - wallet_gas_consumption
-        - minter_min_tons_for_storage
+        - minter_min_gram_for_storage
         - discover_gas_consumption
       properties:
         bridge_burn_fee:
@@ -4859,10 +4938,20 @@ components:
         wallet_min_tons_for_storage:
           type: integer
           format: int64
+          deprecated: true
+          description: this field will gone after Sept. 2026, use wallet_min_gram_for_storage instead
+        wallet_min_gram_for_storage:
+          type: integer
+          format: int64
         wallet_gas_consumption:
           type: integer
           format: int64
         minter_min_tons_for_storage:
+          type: integer
+          format: int64
+          deprecated: true
+          description: this field will gone after Sept. 2026, use wallet_min_gram_for_storage instead
+        minter_min_gram_for_storage:
           type: integer
           format: int64
         discover_gas_consumption:
@@ -5562,7 +5651,7 @@ components:
               format: int64
         '14':
           type: object
-          description: The reward in nanoTons for block creation in the TON blockchain.
+          description: The reward in nanoGram for block creation in the TON blockchain.
           required:
             - masterchain_block_fee
             - basechain_block_fee
@@ -5575,7 +5664,7 @@ components:
               format: int64
         '15':
           type: object
-          description: The reward in nanoTons for block creation in the TON blockchain.
+          description: The reward in nanograms for block creation in the TON blockchain.
           required:
             - validators_elected_for
             - elections_start_before
@@ -5843,7 +5932,7 @@ components:
           $ref: '#/components/schemas/ValidatorsSet'
         '40':
           type: object
-          description: The configuration for punishment for improper behavior (non-validation). In the absence of the parameter, the default fine size is 101 TON
+          description: The configuration for punishment for improper behavior (non-validation). In the absence of the parameter, the default fine size is 101 Gram
           required:
             - misbehaviour_punishment_config
           properties:
@@ -6033,8 +6122,6 @@ components:
           $ref: '#/components/schemas/ScaledUI'
         description:
           type: string
-        asset_info:
-          $ref: '#/components/schemas/JettonAssetInfo'
     JettonAssetInfo:
       type: object
       required:
@@ -6042,9 +6129,23 @@ components:
         - defi_provider
       properties:
         token_type:
-          $ref: '#/components/schemas/DefiAssetAssetType'
+          $ref: '#/components/schemas/DefiAssetType'
+        type:
+          $ref: '#/components/schemas/DefiAssetType'
         defi_provider:
           $ref: '#/components/schemas/DefiProvider'
+        pool_assets:
+          $ref: '#/components/schemas/DefiLiquidPoolAssets'
+    DefiLiquidPoolAssets:
+      type: object
+      required:
+        - asset0
+        - asset1
+      properties:
+        asset0:
+          $ref: '#/components/schemas/DefiLockedAsset'
+        asset1:
+          $ref: '#/components/schemas/DefiLockedAsset'
     ScaledUI:
       type: object
       required:
@@ -6076,6 +6177,8 @@ components:
           $ref: '#/components/schemas/AccountAddress'
         jetton:
           $ref: '#/components/schemas/JettonPreview'
+        defi_asset:
+          $ref: '#/components/schemas/JettonAssetInfo'
         extensions:
           type: array
           items:
@@ -6106,6 +6209,201 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/JettonBalance'
+    MigrationWallets:
+      type: object
+      required:
+        - wallets
+      properties:
+        wallets:
+          type: array
+          items:
+            $ref: '#/components/schemas/MigrationWalletValue'
+    MigrationWalletValue:
+      type: object
+      required:
+        - account
+        - balance
+        - status
+        - jettons
+        - nft_count
+      properties:
+        account:
+          type: string
+          format: address
+          example: 0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621
+        balance:
+          type: integer
+          format: int64
+          description: TON balance in nanotons
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        jettons:
+          type: array
+          items:
+            $ref: '#/components/schemas/JettonBalance'
+        nft_count:
+          type: integer
+          format: int32
+          description: number of NFTs owned by the account
+    MigrationPrepareRequest:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+          format: address
+          description: legacy source wallet to drain
+        to:
+          type: string
+          format: address
+          description: destination wallet TON address
+        currency:
+          type: string
+          default: USD
+          description: fiat currency for the preview values
+          example: USD
+        public_key:
+          type: string
+          description: |
+            hex-encoded ed25519 public key of the source wallet. If `from` wallet is uninitialized, then public_key is used to infer wallet code
+          example: 29c1a72938b8f4f1d4e64f1e3f73e4b0e60f9b0c0e0d0e0f0a0b0c0d0e0f0a0b0
+        gas_payer:
+          type: string
+          enum:
+            - self
+            - battery
+            - gasless
+          default: self
+          description: |
+            Who pays the gas:
+              - `self` — the source wallet pays, as usual
+              - `battery` — asset transfers are sponsored by the Tonkeeper Battery
+              - `gasless` — source wallet pays with jetton, in this case `gas_jetton_master` is required too (only from this list: `/v2/gasless/config`)
+        gas_jetton_master:
+          type: string
+          format: address
+          description: |
+            Master address of jetton that should be used to cover transactions fees. Must be supported by /v2/gasless/config and held by the source wallet.
+    MigrationPrepareResponse:
+      type: object
+      required:
+        - from
+        - to
+        - wallet_version
+        - transactions
+      properties:
+        from:
+          type: string
+          format: address
+        to:
+          type: string
+          format: address
+        wallet_version:
+          type: string
+          description: source wallet version (informational)
+          example: v4R2
+        transactions:
+          type: array
+          description: ordered; sign and broadcast in array order, one entry per external message
+          items:
+            $ref: '#/components/schemas/MigrationTransaction'
+    MigrationPrepareConflict:
+      description: |
+        The prepared migration together with the reason it cannot be executed as-is. Returned with HTTP 409 and error_code 50000 when the source wallet holds migratable assets but not enough TON to cover the transfer gas: the transactions are the ones the migration would consist of once the source holds `details.required`, so a client can show the full preview next to the shortfall instead of re-requesting prepare after the top-up.
+      allOf:
+        - $ref: '#/components/schemas/MigrationPrepareResponse'
+        - type: object
+          required:
+            - error
+          properties:
+            error:
+              type: string
+              example: insufficient GRAM for gas
+            error_code:
+              type: integer
+              format: int64
+              description: same extended code as on a plain error response (50000)
+            details:
+              $ref: '#/components/schemas/InsufficientFunds'
+    MigrationTransaction:
+      type: object
+      required:
+        - seqno
+        - boc
+        - messages
+        - emulation
+        - gas_spent
+      properties:
+        seqno:
+          type: integer
+          format: int32
+          description: wallet seqno baked into the unsigned body
+        boc:
+          type: string
+          description: |
+            base64 BOC of the unsigned wallet body. The body type is determined by (wallet_version, sponsored): for v3/v4 it is always the external body — sign its hash, prepend the signature, wrap in an external message; for w5 with sponsored=false it is the external body with the signature appended as the trailing 512 bits; for w5 with sponsored=true it is the internal_signed body — sign and wrap it for /v2/gasless/send as in the gasless flow.
+        sponsored:
+          type: boolean
+          default: false
+          description: |
+            true — the Battery relay pays gas for this transaction; submit it via /v2/gasless/send. false — self-paid; sign and broadcast via /v2/blockchain/message as usual. The final TON sweep is always self-paid, whatever gas_payer says: the relay does not sponsor a TON-only batch, and gasless has no jetton balance left to bill a commission against.
+        commission:
+          type: string
+          description: |
+            gasless only; the relay commission in indivisible gas-jetton units, embedded in the boc as a jetton transfer to the relay. Exact for the first transaction; an estimate for later ones (re-running prepare refreshes it).
+        state_init:
+          type: string
+          format: cell-base64
+          description: |
+            base64 BOC of the wallet StateInit (code + data). Present only on the first transaction when the source wallet is not yet initialized
+        messages:
+          type: array
+          description: |
+            ordered raw internal messages carried by this transaction — the cells the wallet resends. These are what populate the payload/actions.
+          items:
+            $ref: '#/components/schemas/MigrationOutMessage'
+        emulation:
+          $ref: '#/components/schemas/MessageConsequences'
+        gas_spent:
+          type: integer
+          format: int64
+          description: |
+            TON burned as network fees by this transaction, in nanotons — the sum over every transaction in `emulation.trace`. For a transfer batch this is only part of the gas attached to its messages: the transfers name the destination wallet as response_destination, so the unburned remainder arrives there instead of returning to the source. For the final balance sweep it is the fee deducted from the swept amount. When `sponsored` is true these fees are covered by the relay, which charges `commission` instead.
+          example: 4321000
+    MigrationOutMessage:
+      type: object
+      required:
+        - boc
+        - mode
+      properties:
+        boc:
+          type: string
+          format: cell-base64
+          description: base64 BOC of the internal message cell the wallet resends
+        mode:
+          type: integer
+          format: int32
+          description: send-mode byte (e.g. 3 for a transfer, 128 for the final balance sweep)
+    InsufficientFunds:
+      type: object
+      description: |
+        Present on an error when a request failed because the source wallet does not hold enough TON to cover the required gas (error_code 50000).
+      required:
+        - required
+        - available
+      properties:
+        required:
+          type: integer
+          format: int64
+          description: TON in nanotons required to cover transfer gas
+          x-js-format: bigint
+        available:
+          type: integer
+          format: int64
+          description: TON in nanotons currently available on the source wallet
+          x-js-format: bigint
     CurrencyType:
       type: string
       example: jetton
@@ -6147,7 +6445,7 @@ components:
           example: 9
         token_name:
           type: string
-          example: TON
+          example: Gram
         verification:
           $ref: '#/components/schemas/TrustType'
         image:
@@ -6420,12 +6718,19 @@ components:
       type: object
       required:
         - account
-        - ton
+        - gram
         - fees
       properties:
         account:
           $ref: '#/components/schemas/AccountAddress'
         ton:
+          type: integer
+          format: int64
+          x-js-format: bigint
+          example: 80
+          deprecated: true
+          description: this field will gone after Sept. 2026, use gram instead
+        gram:
           type: integer
           format: int64
           x-js-format: bigint
@@ -6500,6 +6805,7 @@ components:
             - WithdrawTokenStakeRequest
             - LiquidityDeposit
             - OracleRequest
+            - BuyXTR
             - DepositXTR
             - WithdrawXTR
             - Unknown
@@ -6571,6 +6877,8 @@ components:
           $ref: '#/components/schemas/WithdrawXTRAction'
         DepositXTR:
           $ref: '#/components/schemas/DepositXTRAction'
+        BuyXTR:
+          $ref: '#/components/schemas/BuyXTRAction'
         simple_preview:
           $ref: '#/components/schemas/ActionSimplePreview'
         base_transactions:
@@ -6592,7 +6900,7 @@ components:
           $ref: '#/components/schemas/AccountAddress'
         amount:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -6631,12 +6939,24 @@ components:
           example: e62df6c8b4a85fe1a67f1c4d1f1e1d4335c04d1d7e2c50e0d7da7ad911f2d4
         display_symbol:
           type: string
-          example: TON/USD
+          example: GRAM/USD
         rate:
           type: number
           format: double
           example: 5.24
     DepositXTRAction:
+      type: object
+      required:
+        - recipient
+        - amount
+      properties:
+        recipient:
+          $ref: '#/components/schemas/AccountAddress'
+        amount:
+          type: string
+          x-js-format: bigint
+          example: '123000000000'
+    BuyXTRAction:
       type: object
       required:
         - recipient
@@ -6721,7 +7041,7 @@ components:
       required:
         - executor
         - contract
-        - ton_attached
+        - gram_attached
         - operation
       properties:
         executor:
@@ -6730,7 +7050,14 @@ components:
           $ref: '#/components/schemas/AccountAddress'
         ton_attached:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
+          format: int64
+          example: 123456789
+          x-js-format: bigint
+          deprecated: true
+        gram_attached:
+          type: integer
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -6773,6 +7100,23 @@ components:
           $ref: '#/components/schemas/AccountAddress'
         target:
           $ref: '#/components/schemas/AccountAddress'
+        is_battery:
+          type: boolean
+        relayer_fee:
+          $ref: '#/components/schemas/GasRelayFee'
+    GasRelayFee:
+      type: object
+      required:
+        - jetton
+        - amount
+      properties:
+        jetton:
+          $ref: '#/components/schemas/JettonPreview'
+        amount:
+          type: string
+          x-js-format: bigint
+          example: '1000000000'
+          description: amount in quanta of tokens
     PurchaseAction:
       type: object
       required:
@@ -7178,7 +7522,21 @@ components:
           example: 1000000000
           format: int64
           x-js-format: bigint
+          deprecated: true
+          description: this field will gone after Sept. 2026, use gram_in instead
         ton_out:
+          type: integer
+          example: 2000000000
+          format: int64
+          x-js-format: bigint
+          deprecated: true
+          description: this field will gone after Sept. 2026, use gram_out instead
+        gram_in:
+          type: integer
+          example: 1000000000
+          format: int64
+          x-js-format: bigint
+        gram_out:
           type: integer
           example: 2000000000
           format: int64
@@ -7264,16 +7622,20 @@ components:
       properties:
         name:
           type: string
-          example: Ton Transfer
+          example: Gram Transfer
         description:
           type: string
-          example: Transferring 5 Ton
+          example: Transferring 5 Gram
         action_image:
           type: string
           description: a link to an image for this particular action.
         value:
           type: string
-          example: 5 Ton
+          example: 5 Gram
+        fiat_value:
+          type: string
+          description: the value of this action expressed in the requested fiat currency.
+          example: 4.99 USD
         value_image:
           type: string
           description: a link to an image that depicts this action's asset.
@@ -7328,7 +7690,7 @@ components:
           x-js-format: bigint
           example: 3
           description: |
-            Net TON change for this account not explained by actions, in nanotons: extra = final_balance - initial_balance - sum(explicit TON changes from actions). extra < 0 - implicit fee, extra > 0 - refund. For UI display only
+            Net Gram change for this account not explained by actions, in nanograms: extra = final_balance - initial_balance - sum(explicit Gram changes from actions). extra < 0 - implicit fee, extra > 0 - refund. For UI display only
         progress:
           type: number
           format: float
@@ -7639,6 +8001,7 @@ components:
         - next_item_index
         - raw_collection_content
         - approved_by
+        - trust
       properties:
         address:
           type: string
@@ -7663,6 +8026,10 @@ components:
             $ref: '#/components/schemas/ImagePreview'
         approved_by:
           $ref: '#/components/schemas/NftApprovedBy'
+        trust:
+          $ref: '#/components/schemas/TrustType'
+        metadata_status:
+          $ref: '#/components/schemas/NftCollectionMetadataStatus'
     NftCollections:
       type: object
       required:
@@ -7672,6 +8039,21 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NftCollection'
+    NftCollectionMetadataStatus:
+      type: object
+      properties:
+        url:
+          type: string
+        is_broken:
+          type: boolean
+        last_refresh_try:
+          type: integer
+          format: int64
+          nullable: true
+        last_refresh_success:
+          type: integer
+          format: int64
+          nullable: true
     Trace:
       type: object
       required:
@@ -7715,21 +8097,28 @@ components:
         Conservative upper bound on assets this wallet may lose if the emulated message is sent and the counterparty behaves maliciously. Values may exceed current balances (e.g. already-authorized future receipts). For UI display only.
       required:
         - transfer_all_remaining_balance
-        - ton
+        - gram
         - jettons
         - nfts
       properties:
         transfer_all_remaining_balance:
           type: boolean
           description: |
-            True if the message semantics allow sweeping all current and future remaining TON balance of the wallet (e.g. “send all” / drain patterns).
+            True if the message semantics allow sweeping all current and future remaining Gram balance of the wallet (e.g. “send all” / drain patterns).
           example: true
         ton:
           type: integer
           format: int64
           x-js-format: bigint
           example: 500
-          description: Maximum TON amount that may leave the wallet in the worst case, in nanotons.
+          deprecated: true
+          description: this field will gone after Sept. 2026, use gram instead
+        gram:
+          type: integer
+          format: int64
+          x-js-format: bigint
+          example: 500
+          description: Maximum Gram amount that may leave the wallet in the worst case, in nanogram.
         jettons:
           type: array
           description: Jetton positions that may be debited from the wallet in the worst case.
@@ -7744,7 +8133,7 @@ components:
           type: number
           format: float
           description: |
-            Estimated equivalent of all assets at risk (TON, jettons, NFTs) in the selected currency from currencyQuery (e.g. USD). Approximate, best-effort UI value.
+            Estimated equivalent of all assets at risk (Gram, jettons, NFTs) in the selected currency from currencyQuery (e.g. USD). Approximate, best-effort UI value.
     JettonQuantity:
       type: object
       required:
@@ -7967,7 +8356,7 @@ components:
           description: this field currently returns a cached image URL (e.g., "https://cache.tonapi.io/images/jetton.jpg"). In the future, this will be replaced with the original URL from the metadata. The cached image is already available in the `preview` field of `JettonInfo` and will remain there.
         description:
           type: string
-          example: Wrapped Toncoin
+          example: Wrapped Gram
         social:
           type: array
           items:
@@ -8112,7 +8501,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DefiAsset'
-    DefiAssetAssetType:
+    DefiAssetType:
       type: string
       enum:
         - staking
@@ -8124,13 +8513,13 @@ components:
     DefiAsset:
       type: object
       required:
-        - asset_type
+        - type
         - amount
         - defi_provider
         - locked_asset
       properties:
-        asset_type:
-          $ref: '#/components/schemas/DefiAssetAssetType'
+        type:
+          $ref: '#/components/schemas/DefiAssetType'
         amount:
           type: string
           x-js-format: bigint
@@ -8153,7 +8542,7 @@ components:
       properties:
         type:
           type: string
-          description: native TON or jetton asset
+          description: native Gram or jetton asset
           enum:
             - native
             - jetton
@@ -8326,7 +8715,7 @@ components:
           example: TON Whales
         description:
           type: string
-          example: Oldest pool with minimal staking amount 50 TON
+          example: Oldest pool with minimal staking amount 50 Gram
         url:
           type: string
           example: https://tonvalidators.org/
@@ -8544,6 +8933,7 @@ components:
         - tf
         - liquidTF
         - ffvault
+        - hipo
     TokenRates:
       type: object
       properties:
@@ -8552,25 +8942,25 @@ components:
           additionalProperties:
             type: number
           example:
-            TON: 1.3710752873163712
+            GRAM: 1.3710752873163712
         diff_24h:
           type: object
           additionalProperties:
             type: string
           example:
-            TON: '-1.28%'
+            GRAM: '-1.28%'
         diff_7d:
           type: object
           additionalProperties:
             type: string
           example:
-            TON: '-2.74%'
+            GRAM: '-2.74%'
         diff_30d:
           type: object
           additionalProperties:
             type: string
           example:
-            TON: '-0.56%'
+            GRAM: '-0.56%'
     MarketTonRates:
       type: object
       required:
@@ -8873,19 +9263,19 @@ components:
           example: 1772658824
         elector_balance:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
         total_stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
         reward_per_block:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -8987,19 +9377,19 @@ components:
           example: 0.15
         reward:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
         effective_stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
         stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -9022,7 +9412,7 @@ components:
           example: e33f0e53552f951e0a27c8e5a461a1bd65975af369a2c85a06e51f7fbb8ae667
         effective_stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -9033,7 +9423,7 @@ components:
           example: 0.004648
         reward:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -9055,13 +9445,13 @@ components:
           type: string
         validator_stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
         nominators_stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -9135,13 +9525,13 @@ components:
           description: Last masterchain block of the round.
         total_bonuses:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
         total_stake:
           type: integer
-          description: amount in nanotons
+          description: amount in nanograms
           format: int64
           example: 123456789
           x-js-format: bigint
@@ -9167,7 +9557,7 @@ components:
               format: double
         total_stake:
           type: array
-          description: Time series of total stake in TON as [timestamp_ms, stake] pairs
+          description: Time series of total stake in Gram as [timestamp_ms, stake] pairs
           items:
             type: array
             items:
@@ -9188,3 +9578,5 @@ components:
               error_code:
                 type: integer
                 format: int64
+              details:
+                $ref: '#/components/schemas/InsufficientFunds'
