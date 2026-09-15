@@ -1591,12 +1591,18 @@ export interface JettonPreview {
     score: number;
     scaledUi?: ScaledUI;
     description?: string;
-    assetInfo?: JettonAssetInfo;
 }
 
 export interface JettonAssetInfo {
-    tokenType: DefiAssetAssetType;
+    tokenType: DefiAssetType;
+    type?: DefiAssetType;
     defiProvider: DefiProvider;
+    poolAssets?: DefiLiquidPoolAssets;
+}
+
+export interface DefiLiquidPoolAssets {
+    asset0: DefiLockedAsset;
+    asset1: DefiLockedAsset;
 }
 
 export interface ScaledUI {
@@ -1621,6 +1627,7 @@ export interface JettonBalance {
     price?: TokenRates;
     walletAddress: AccountAddress;
     jetton: JettonPreview;
+    defiAsset?: JettonAssetInfo;
     /** @example ["custom_payload","non_transferable"] */
     extensions?: string[];
     lock?: {
@@ -1639,6 +1646,153 @@ export interface JettonBalance {
 
 export interface JettonsBalances {
     balances: JettonBalance[];
+}
+
+export interface MigrationWallets {
+    wallets: MigrationWalletValue[];
+}
+
+export interface MigrationWalletValue {
+    /**
+     * @format address
+     * @example "0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621"
+     */
+    account: Address;
+    /**
+     * TON balance in nanotons
+     * @format int64
+     */
+    balance: number;
+    status: AccountStatus;
+    jettons: JettonBalance[];
+    /**
+     * number of NFTs owned by the account
+     * @format int32
+     */
+    nftCount: number;
+}
+
+export interface MigrationPrepareRequest {
+    /**
+     * legacy source wallet to drain
+     * @format address
+     */
+    from: Address;
+    /**
+     * destination wallet TON address
+     * @format address
+     */
+    to: Address;
+    /**
+     * fiat currency for the preview values
+     * @default "USD"
+     * @example "USD"
+     */
+    currency?: string;
+    /**
+     * hex-encoded ed25519 public key of the source wallet. If `from` wallet is uninitialized, then public_key is used to infer wallet code
+     * @example "29c1a72938b8f4f1d4e64f1e3f73e4b0e60f9b0c0e0d0e0f0a0b0c0d0e0f0a0b0"
+     */
+    publicKey?: string;
+    /**
+     * Who pays the gas:
+     *   - `self` — the source wallet pays, as usual
+     *   - `battery` — asset transfers are sponsored by the Tonkeeper Battery
+     *   - `gasless` — source wallet pays with jetton, in this case `gas_jetton_master` is required too (only from this list: `/v2/gasless/config`)
+     * @default "self"
+     */
+    gasPayer?: 'self' | 'battery' | 'gasless';
+    /**
+     * Master address of jetton that should be used to cover transactions fees. Must be supported by /v2/gasless/config and held by the source wallet.
+     * @format address
+     */
+    gasJettonMaster?: Address;
+}
+
+export interface MigrationPrepareResponse {
+    /** @format address */
+    from: Address;
+    /** @format address */
+    to: Address;
+    /**
+     * source wallet version (informational)
+     * @example "v4R2"
+     */
+    walletVersion: string;
+    /** ordered; sign and broadcast in array order, one entry per external message */
+    transactions: MigrationTransaction[];
+}
+
+/** The prepared migration together with the reason it cannot be executed as-is. Returned with HTTP 409 and error_code 50000 when the source wallet holds migratable assets but not enough TON to cover the transfer gas: the transactions are the ones the migration would consist of once the source holds `details.required`, so a client can show the full preview next to the shortfall instead of re-requesting prepare after the top-up. */
+export type MigrationPrepareConflict = MigrationPrepareResponse & {
+    /** @example "insufficient GRAM for gas" */
+    error: string;
+    /**
+     * same extended code as on a plain error response (50000)
+     * @format int64
+     */
+    errorCode?: number;
+    /** Present on an error when a request failed because the source wallet does not hold enough TON to cover the required gas (error_code 50000). */
+    details?: InsufficientFunds;
+};
+
+export interface MigrationTransaction {
+    /**
+     * wallet seqno baked into the unsigned body
+     * @format int32
+     */
+    seqno: number;
+    /** base64 BOC of the unsigned wallet body. The body type is determined by (wallet_version, sponsored): for v3/v4 it is always the external body — sign its hash, prepend the signature, wrap in an external message; for w5 with sponsored=false it is the external body with the signature appended as the trailing 512 bits; for w5 with sponsored=true it is the internal_signed body — sign and wrap it for /v2/gasless/send as in the gasless flow. */
+    boc: string;
+    /**
+     * true — the Battery relay pays gas for this transaction; submit it via /v2/gasless/send. false — self-paid; sign and broadcast via /v2/blockchain/message as usual. The final TON sweep is always self-paid, whatever gas_payer says: the relay does not sponsor a TON-only batch, and gasless has no jetton balance left to bill a commission against.
+     * @default false
+     */
+    sponsored?: boolean;
+    /** gasless only; the relay commission in indivisible gas-jetton units, embedded in the boc as a jetton transfer to the relay. Exact for the first transaction; an estimate for later ones (re-running prepare refreshes it). */
+    commission?: string;
+    /**
+     * base64 BOC of the wallet StateInit (code + data). Present only on the first transaction when the source wallet is not yet initialized
+     * @format cell-base64
+     */
+    stateInit?: Cell;
+    /** ordered raw internal messages carried by this transaction — the cells the wallet resends. These are what populate the payload/actions. */
+    messages: MigrationOutMessage[];
+    /** Result of emulating a wallet message on the current blockchain state: describes the expected on-chain consequences (trace, high-level AccountEvent, risk) for the signing wallet. For UI display only. */
+    emulation: MessageConsequences;
+    /**
+     * TON burned as network fees by this transaction, in nanotons — the sum over every transaction in `emulation.trace`. For a transfer batch this is only part of the gas attached to its messages: the transfers name the destination wallet as response_destination, so the unburned remainder arrives there instead of returning to the source. For the final balance sweep it is the fee deducted from the swept amount. When `sponsored` is true these fees are covered by the relay, which charges `commission` instead.
+     * @format int64
+     * @example 4321000
+     */
+    gasSpent: number;
+}
+
+export interface MigrationOutMessage {
+    /**
+     * base64 BOC of the internal message cell the wallet resends
+     * @format cell-base64
+     */
+    boc: Cell;
+    /**
+     * send-mode byte (e.g. 3 for a transfer, 128 for the final balance sweep)
+     * @format int32
+     */
+    mode: number;
+}
+
+/** Present on an error when a request failed because the source wallet does not hold enough TON to cover the required gas (error_code 50000). */
+export interface InsufficientFunds {
+    /**
+     * TON in nanotons required to cover transfer gas
+     * @format bigint
+     */
+    required: bigint;
+    /**
+     * TON in nanotons currently available on the source wallet
+     * @format bigint
+     */
+    available: bigint;
 }
 
 /** @example "jetton" */
@@ -1886,6 +2040,7 @@ export interface Action {
         | 'WithdrawTokenStakeRequest'
         | 'LiquidityDeposit'
         | 'OracleRequest'
+        | 'BuyXTR'
         | 'DepositXTR'
         | 'WithdrawXTR'
         | 'Unknown';
@@ -1925,6 +2080,7 @@ export interface Action {
     OracleRequest?: OracleRequestAction;
     WithdrawXTR?: WithdrawXTRAction;
     DepositXTR?: DepositXTRAction;
+    BuyXTR?: BuyXTRAction;
     /** shortly describes what this action is about. */
     simplePreview: ActionSimplePreview;
     baseTransactions: string[];
@@ -1967,6 +2123,15 @@ export interface OraclePriceFeed {
 }
 
 export interface DepositXTRAction {
+    recipient: AccountAddress;
+    /**
+     * @format bigint
+     * @example "123000000000"
+     */
+    amount: bigint;
+}
+
+export interface BuyXTRAction {
     recipient: AccountAddress;
     /**
      * @format bigint
@@ -2061,6 +2226,18 @@ export interface GasRelayAction {
     amount: bigint;
     relayer: AccountAddress;
     target: AccountAddress;
+    isBattery?: boolean;
+    relayerFee?: GasRelayFee;
+}
+
+export interface GasRelayFee {
+    jetton: JettonPreview;
+    /**
+     * amount in quanta of tokens
+     * @format bigint
+     * @example "1000000000"
+     */
+    amount: bigint;
 }
 
 export interface PurchaseAction {
@@ -2399,6 +2576,11 @@ export interface ActionSimplePreview {
     actionImage?: string;
     /** @example "5 Gram" */
     value?: string;
+    /**
+     * the value of this action expressed in the requested fiat currency.
+     * @example "4.99 USD"
+     */
+    fiatValue?: string;
     /** a link to an image that depicts this action's asset. */
     valueImage?: string;
     accounts: AccountAddress[];
@@ -2661,10 +2843,20 @@ export interface NftCollection {
     previews?: ImagePreview[];
     approvedBy: NftApprovedBy;
     trust: TrustType;
+    metadataStatus?: NftCollectionMetadataStatus;
 }
 
 export interface NftCollections {
     nftCollections: NftCollection[];
+}
+
+export interface NftCollectionMetadataStatus {
+    url?: string;
+    isBroken?: boolean;
+    /** @format int64 */
+    lastRefreshTry?: number | null;
+    /** @format int64 */
+    lastRefreshSuccess?: number | null;
 }
 
 export interface Trace {
@@ -2972,7 +3164,7 @@ export interface DefiAssets {
     assets: DefiAsset[];
 }
 
-export enum DefiAssetAssetType {
+export enum DefiAssetType {
     Staking = 'staking',
     LendingSupply = 'lending_supply',
     LendingBorrow = 'lending_borrow',
@@ -2982,7 +3174,7 @@ export enum DefiAssetAssetType {
 }
 
 export interface DefiAsset {
-    assetType: DefiAssetAssetType;
+    type: DefiAssetType;
     /**
      * amount in minimal units of the locked asset
      * @format bigint
@@ -3258,7 +3450,8 @@ export enum PoolImplementationType {
     Whales = 'whales',
     Tf = 'tf',
     LiquidTF = 'liquidTF',
-    Ffvault = 'ffvault'
+    Ffvault = 'ffvault',
+    Hipo = 'hipo'
 }
 
 export interface TokenRates {
@@ -3833,6 +4026,10 @@ export interface AddressParseData {
     testOnly: boolean;
 }
 
+export type GetMigrationWalletsData = MigrationWallets;
+
+export type PrepareMigrationData = MigrationPrepareResponse;
+
 export type GetAccountsData = Accounts;
 
 export type GetAccountData = Account;
@@ -4343,7 +4540,7 @@ class HttpClient {
         const headers = {
             ...(baseApiParams.headers ?? {}),
             ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-            'x-tonapi-client': `tonapi-js@0.5.1`
+            'x-tonapi-client': `tonapi-js@0.5.2`
         };
 
         const preparedApiConfig = {
@@ -5779,16 +5976,25 @@ const components = {
             custom_payload_api_uri: { type: 'string' },
             score: { type: 'integer', format: 'int32' },
             scaled_ui: { $ref: '#/components/schemas/ScaledUI' },
-            description: { type: 'string' },
-            asset_info: { $ref: '#/components/schemas/JettonAssetInfo' }
+            description: { type: 'string' }
         }
     },
     '#/components/schemas/JettonAssetInfo': {
         type: 'object',
         required: ['token_type', 'defi_provider'],
         properties: {
-            token_type: { $ref: '#/components/schemas/DefiAssetAssetType' },
-            defi_provider: { $ref: '#/components/schemas/DefiProvider' }
+            token_type: { $ref: '#/components/schemas/DefiAssetType' },
+            type: { $ref: '#/components/schemas/DefiAssetType' },
+            defi_provider: { $ref: '#/components/schemas/DefiProvider' },
+            pool_assets: { $ref: '#/components/schemas/DefiLiquidPoolAssets' }
+        }
+    },
+    '#/components/schemas/DefiLiquidPoolAssets': {
+        type: 'object',
+        required: ['asset0', 'asset1'],
+        properties: {
+            asset0: { $ref: '#/components/schemas/DefiLockedAsset' },
+            asset1: { $ref: '#/components/schemas/DefiLockedAsset' }
         }
     },
     '#/components/schemas/ScaledUI': {
@@ -5807,6 +6013,7 @@ const components = {
             price: { $ref: '#/components/schemas/TokenRates' },
             wallet_address: { $ref: '#/components/schemas/AccountAddress' },
             jetton: { $ref: '#/components/schemas/JettonPreview' },
+            defi_asset: { $ref: '#/components/schemas/JettonAssetInfo' },
             extensions: { type: 'array', items: { type: 'string' } },
             lock: {
                 type: 'object',
@@ -5823,6 +6030,98 @@ const components = {
         required: ['balances'],
         properties: {
             balances: { type: 'array', items: { $ref: '#/components/schemas/JettonBalance' } }
+        }
+    },
+    '#/components/schemas/MigrationWallets': {
+        type: 'object',
+        required: ['wallets'],
+        properties: {
+            wallets: { type: 'array', items: { $ref: '#/components/schemas/MigrationWalletValue' } }
+        }
+    },
+    '#/components/schemas/MigrationWalletValue': {
+        type: 'object',
+        required: ['account', 'balance', 'status', 'jettons', 'nft_count'],
+        properties: {
+            account: { type: 'string', format: 'address' },
+            balance: { type: 'integer', format: 'int64' },
+            status: { $ref: '#/components/schemas/AccountStatus' },
+            jettons: { type: 'array', items: { $ref: '#/components/schemas/JettonBalance' } },
+            nft_count: { type: 'integer', format: 'int32' }
+        }
+    },
+    '#/components/schemas/MigrationPrepareRequest': {
+        type: 'object',
+        required: ['from', 'to'],
+        properties: {
+            from: { type: 'string', format: 'address' },
+            to: { type: 'string', format: 'address' },
+            currency: { type: 'string', default: 'USD' },
+            public_key: { type: 'string' },
+            gas_payer: { type: 'string', enum: ['self', 'battery', 'gasless'], default: 'self' },
+            gas_jetton_master: { type: 'string', format: 'address' }
+        }
+    },
+    '#/components/schemas/MigrationPrepareResponse': {
+        type: 'object',
+        required: ['from', 'to', 'wallet_version', 'transactions'],
+        properties: {
+            from: { type: 'string', format: 'address' },
+            to: { type: 'string', format: 'address' },
+            wallet_version: { type: 'string' },
+            transactions: {
+                type: 'array',
+                items: { $ref: '#/components/schemas/MigrationTransaction' }
+            }
+        }
+    },
+    '#/components/schemas/MigrationPrepareConflict': {
+        description:
+            'The prepared migration together with the reason it cannot be executed as-is. Returned with HTTP 409 and error_code 50000 when the source wallet holds migratable assets but not enough TON to cover the transfer gas: the transactions are the ones the migration would consist of once the source holds `details.required`, so a client can show the full preview next to the shortfall instead of re-requesting prepare after the top-up.\n',
+        allOf: {
+            '0': { $ref: '#/components/schemas/MigrationPrepareResponse' },
+            '1': {
+                type: 'object',
+                required: ['error'],
+                properties: {
+                    error: { type: 'string' },
+                    error_code: { type: 'integer', format: 'int64' },
+                    details: { $ref: '#/components/schemas/InsufficientFunds' }
+                }
+            }
+        }
+    },
+    '#/components/schemas/MigrationTransaction': {
+        type: 'object',
+        required: ['seqno', 'boc', 'messages', 'emulation', 'gas_spent'],
+        properties: {
+            seqno: { type: 'integer', format: 'int32' },
+            boc: { type: 'string' },
+            sponsored: { type: 'boolean', default: false },
+            commission: { type: 'string' },
+            state_init: { type: 'string', format: 'cell-base64' },
+            messages: {
+                type: 'array',
+                items: { $ref: '#/components/schemas/MigrationOutMessage' }
+            },
+            emulation: { $ref: '#/components/schemas/MessageConsequences' },
+            gas_spent: { type: 'integer', format: 'int64' }
+        }
+    },
+    '#/components/schemas/MigrationOutMessage': {
+        type: 'object',
+        required: ['boc', 'mode'],
+        properties: {
+            boc: { type: 'string', format: 'cell-base64' },
+            mode: { type: 'integer', format: 'int32' }
+        }
+    },
+    '#/components/schemas/InsufficientFunds': {
+        type: 'object',
+        required: ['required', 'available'],
+        properties: {
+            required: { type: 'integer', format: 'int64', 'x-js-format': 'bigint' },
+            available: { type: 'integer', format: 'int64', 'x-js-format': 'bigint' }
         }
     },
     '#/components/schemas/CurrencyType': {
@@ -6041,6 +6340,7 @@ const components = {
                     'WithdrawTokenStakeRequest',
                     'LiquidityDeposit',
                     'OracleRequest',
+                    'BuyXTR',
                     'DepositXTR',
                     'WithdrawXTR',
                     'Unknown'
@@ -6080,6 +6380,7 @@ const components = {
             OracleRequest: { $ref: '#/components/schemas/OracleRequestAction' },
             WithdrawXTR: { $ref: '#/components/schemas/WithdrawXTRAction' },
             DepositXTR: { $ref: '#/components/schemas/DepositXTRAction' },
+            BuyXTR: { $ref: '#/components/schemas/BuyXTRAction' },
             simple_preview: { $ref: '#/components/schemas/ActionSimplePreview' },
             base_transactions: { type: 'array', items: { type: 'string' } }
         }
@@ -6115,6 +6416,14 @@ const components = {
         }
     },
     '#/components/schemas/DepositXTRAction': {
+        type: 'object',
+        required: ['recipient', 'amount'],
+        properties: {
+            recipient: { $ref: '#/components/schemas/AccountAddress' },
+            amount: { type: 'string', 'x-js-format': 'bigint' }
+        }
+    },
+    '#/components/schemas/BuyXTRAction': {
         type: 'object',
         required: ['recipient', 'amount'],
         properties: {
@@ -6192,7 +6501,17 @@ const components = {
         properties: {
             amount: { type: 'integer', format: 'int64', 'x-js-format': 'bigint' },
             relayer: { $ref: '#/components/schemas/AccountAddress' },
-            target: { $ref: '#/components/schemas/AccountAddress' }
+            target: { $ref: '#/components/schemas/AccountAddress' },
+            is_battery: { type: 'boolean' },
+            relayer_fee: { $ref: '#/components/schemas/GasRelayFee' }
+        }
+    },
+    '#/components/schemas/GasRelayFee': {
+        type: 'object',
+        required: ['jetton', 'amount'],
+        properties: {
+            jetton: { $ref: '#/components/schemas/JettonPreview' },
+            amount: { type: 'string', 'x-js-format': 'bigint' }
         }
     },
     '#/components/schemas/PurchaseAction': {
@@ -6464,6 +6783,7 @@ const components = {
             description: { type: 'string' },
             action_image: { type: 'string' },
             value: { type: 'string' },
+            fiat_value: { type: 'string' },
             value_image: { type: 'string' },
             accounts: { type: 'array', items: { $ref: '#/components/schemas/AccountAddress' } }
         }
@@ -6664,7 +6984,8 @@ const components = {
             metadata: { type: 'object', additionalProperties: true },
             previews: { type: 'array', items: { $ref: '#/components/schemas/ImagePreview' } },
             approved_by: { $ref: '#/components/schemas/NftApprovedBy' },
-            trust: { $ref: '#/components/schemas/TrustType' }
+            trust: { $ref: '#/components/schemas/TrustType' },
+            metadata_status: { $ref: '#/components/schemas/NftCollectionMetadataStatus' }
         }
     },
     '#/components/schemas/NftCollections': {
@@ -6675,6 +6996,15 @@ const components = {
                 type: 'array',
                 items: { $ref: '#/components/schemas/NftCollection' }
             }
+        }
+    },
+    '#/components/schemas/NftCollectionMetadataStatus': {
+        type: 'object',
+        properties: {
+            url: { type: 'string' },
+            is_broken: { type: 'boolean' },
+            last_refresh_try: { type: 'integer', format: 'int64', nullable: true },
+            last_refresh_success: { type: 'integer', format: 'int64', nullable: true }
         }
     },
     '#/components/schemas/Trace': {
@@ -6903,7 +7233,7 @@ const components = {
         required: ['assets'],
         properties: { assets: { type: 'array', items: { $ref: '#/components/schemas/DefiAsset' } } }
     },
-    '#/components/schemas/DefiAssetAssetType': {
+    '#/components/schemas/DefiAssetType': {
         type: 'string',
         enum: [
             'staking',
@@ -6916,9 +7246,9 @@ const components = {
     },
     '#/components/schemas/DefiAsset': {
         type: 'object',
-        required: ['asset_type', 'amount', 'defi_provider', 'locked_asset'],
+        required: ['type', 'amount', 'defi_provider', 'locked_asset'],
         properties: {
-            asset_type: { $ref: '#/components/schemas/DefiAssetAssetType' },
+            type: { $ref: '#/components/schemas/DefiAssetType' },
             amount: { type: 'string', 'x-js-format': 'bigint' },
             pool_address: { type: 'string', format: 'address' },
             asset_address: { type: 'string', format: 'address' },
@@ -7128,7 +7458,7 @@ const components = {
     },
     '#/components/schemas/PoolImplementationType': {
         type: 'string',
-        enum: ['whales', 'tf', 'liquidTF', 'ffvault']
+        enum: ['whales', 'tf', 'liquidTF', 'ffvault', 'hipo']
     },
     '#/components/schemas/TokenRates': {
         type: 'object',
@@ -8787,6 +9117,74 @@ export class TonApiClient {
     }
 
     /**
+     * @description Get migratable assets value (TON balance, jettons with prices, NFT count) for several wallets at once.
+     *
+     * @tags Migration
+     * @name GetMigrationWallets
+     * @request POST:/v2/migration/wallets
+     */
+    getMigrationWallets(
+        data: {
+            accountIds: (Address | string)[];
+        },
+        query?: {
+            /**
+             * accept gram and all possible fiat currencies, separated by commas
+             * @example ["gram","usd","rub"]
+             */
+            currencies?: string[];
+        },
+        params: RequestParams = {}
+    ): TonApiPromise<GetMigrationWalletsData, TonApiError> {
+        const req = this.http.request<GetMigrationWalletsData, TonApiError>({
+            path: `/v2/migration/wallets`,
+            method: 'POST',
+            query: query,
+            queryImplode: ['currencies'],
+            body: prepareRequestData(data, {
+                type: 'object',
+                required: ['accountIds'],
+                properties: {
+                    accountIds: { type: 'array', items: { type: 'string', format: 'address' } }
+                }
+            }),
+            format: 'json',
+            ...params
+        });
+
+        return prepareResponse<GetMigrationWalletsData, TonApiError>(req, {
+            $ref: '#/components/schemas/MigrationWallets'
+        });
+    }
+
+    /**
+     * @description Prepare ordered signable transactions that migrate every asset from `from` to `to`.
+     *
+     * @tags Migration
+     * @name PrepareMigration
+     * @request POST:/v2/migration/prepare
+     */
+    prepareMigration(
+        data: MigrationPrepareRequest,
+        params: RequestParams = {}
+    ): TonApiPromise<PrepareMigrationData, TonApiError> {
+        const req = this.http.request<PrepareMigrationData, TonApiError>({
+            path: `/v2/migration/prepare`,
+            method: 'POST',
+            body: prepareRequestData(data, {
+                $ref: '#/components/schemas/MigrationPrepareRequest'
+            }),
+            type: ContentType.Json,
+            format: 'json',
+            ...params
+        });
+
+        return prepareResponse<PrepareMigrationData, TonApiError>(req, {
+            $ref: '#/components/schemas/MigrationPrepareResponse'
+        });
+    }
+
+    /**
      * @description Get human-friendly information about several accounts without low-level details.
      *
      * @tags Accounts
@@ -10028,19 +10426,29 @@ export class TonApiClient {
              */
             limit?: number;
             /**
+             * Deprecated: pagination is based on a daily snapshot, so some new jettons may not appear yet. Use `last_account_id` for real-time pagination instead.
              * @format int32
              * @min 0
              * @default 0
              * @example 10
              */
             offset?: number;
+            /**
+             * Cursor for pagination, always resolved live. Pass the `metadata.address` of the last jetton master from the previous page to get the next page. Preferred over `offset`.
+             * @format address
+             * @example "0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621"
+             */
+            last_account_id?: Address | string;
         },
         params: RequestParams = {}
     ): TonApiPromise<GetJettonsData, TonApiError> {
         const req = this.http.request<GetJettonsData, TonApiError>({
             path: `/v2/jettons`,
             method: 'GET',
-            query: query,
+            query: query && {
+                ...query,
+                last_account_id: addressToString(query.last_account_id)
+            },
             format: 'json',
             ...params
         });
@@ -10123,11 +10531,22 @@ export class TonApiClient {
              */
             limit?: number;
             /**
+             * used only with sort_by=balance; has limit of 9000 rows
              * @min 0
-             * @max 9000
              * @default 0
              */
             offset?: number;
+            /**
+             * address allows unlimited pagination via last_account_id cursor, balance sorting allow getting top holders
+             * @default "balance"
+             */
+            sort_by?: 'balance' | 'address';
+            /**
+             * used only with sort_by=address: the account_id of the last holder from the previous page, to fetch the next page after it
+             * @format address
+             * @example "0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621"
+             */
+            last_account_id?: Address | string;
         },
         params: RequestParams = {}
     ): TonApiPromise<GetJettonHoldersData, TonApiError> {
@@ -10135,7 +10554,10 @@ export class TonApiClient {
         const req = this.http.request<GetJettonHoldersData, TonApiError>({
             path: `/v2/jettons/${accountId}/holders`,
             method: 'GET',
-            query: query,
+            query: query && {
+                ...query,
+                last_account_id: addressToString(query.last_account_id)
+            },
             format: 'json',
             ...params
         });
@@ -11727,6 +12149,12 @@ export class TonApiClient {
         data: {
             /** @format cell */
             boc: Cell | string;
+            /**
+             * Override the destination wallet address extracted from the BoC. Useful when the BoC was signed with a throwaway key and the real wallet address must be emulated against.
+             * @format address
+             * @example "0:97146a46acc2654y27947f14c4a4b14273e954f78bc017790b41208b0043200b"
+             */
+            addressOverride?: Address | string;
             /** additional per account configuration */
             params?: {
                 /**
@@ -11756,6 +12184,7 @@ export class TonApiClient {
                 required: ['boc'],
                 properties: {
                     boc: { type: 'string', format: 'cell' },
+                    addressOverride: { type: 'string', format: 'address' },
                     params: {
                         type: 'array',
                         items: {
@@ -13320,6 +13749,101 @@ export const getLibraryByHash = async <ThrowOnError extends boolean = false>(
         }
         return { data: null, error: error as TonApiError } as MethodResultSync<
             GetLibraryByHashData,
+            ThrowOnError
+        >;
+    }
+};
+
+/**
+ * @description Get migratable assets value (TON balance, jettons with prices, NFT count) for several wallets at once.
+ *
+ * @tags Migration
+ * @name GetMigrationWallets
+ * @request POST:/v2/migration/wallets
+ */
+type GetMigrationWalletsOptions<ThrowOnError extends boolean = false> = {
+    client?: TonApiClient;
+    body: {
+        accountIds: (Address | string)[];
+    };
+    query?: {
+        /**
+         * accept gram and all possible fiat currencies, separated by commas
+         * @example ["gram","usd","rub"]
+         */
+        currencies?: string[];
+    };
+    params?: RequestParams;
+    throwOnError?: ThrowOnError;
+};
+export const getMigrationWallets = async <ThrowOnError extends boolean = false>(
+    options: GetMigrationWalletsOptions<ThrowOnError>
+): Promise<MethodResultSync<GetMigrationWalletsData, ThrowOnError>> => {
+    try {
+        const client = options.client || getDefaultClient();
+        const result = await client.getMigrationWallets(
+            options.body,
+            options?.query,
+            options.params
+        );
+
+        // If throwOnError is true, return data directly
+        if (options?.throwOnError) {
+            return result as MethodResultSync<GetMigrationWalletsData, ThrowOnError>;
+        }
+
+        return { data: result, error: null } as MethodResultSync<
+            GetMigrationWalletsData,
+            ThrowOnError
+        >;
+    } catch (error) {
+        // If throwOnError is true, rethrow the error
+        if (options?.throwOnError) {
+            throw error;
+        }
+        return { data: null, error: error as TonApiError } as MethodResultSync<
+            GetMigrationWalletsData,
+            ThrowOnError
+        >;
+    }
+};
+
+/**
+ * @description Prepare ordered signable transactions that migrate every asset from `from` to `to`.
+ *
+ * @tags Migration
+ * @name PrepareMigration
+ * @request POST:/v2/migration/prepare
+ */
+type PrepareMigrationOptions<ThrowOnError extends boolean = false> = {
+    client?: TonApiClient;
+    body: MigrationPrepareRequest;
+    params?: RequestParams;
+    throwOnError?: ThrowOnError;
+};
+export const prepareMigration = async <ThrowOnError extends boolean = false>(
+    options: PrepareMigrationOptions<ThrowOnError>
+): Promise<MethodResultSync<PrepareMigrationData, ThrowOnError>> => {
+    try {
+        const client = options.client || getDefaultClient();
+        const result = await client.prepareMigration(options.body, options.params);
+
+        // If throwOnError is true, return data directly
+        if (options?.throwOnError) {
+            return result as MethodResultSync<PrepareMigrationData, ThrowOnError>;
+        }
+
+        return { data: result, error: null } as MethodResultSync<
+            PrepareMigrationData,
+            ThrowOnError
+        >;
+    } catch (error) {
+        // If throwOnError is true, rethrow the error
+        if (options?.throwOnError) {
+            throw error;
+        }
+        return { data: null, error: error as TonApiError } as MethodResultSync<
+            PrepareMigrationData,
             ThrowOnError
         >;
     }
@@ -15214,12 +15738,19 @@ type GetJettonsOptions<ThrowOnError extends boolean = false> = {
          */
         limit?: number;
         /**
+         * Deprecated: pagination is based on a daily snapshot, so some new jettons may not appear yet. Use `last_account_id` for real-time pagination instead.
          * @format int32
          * @min 0
          * @default 0
          * @example 10
          */
         offset?: number;
+        /**
+         * Cursor for pagination, always resolved live. Pass the `metadata.address` of the last jetton master from the previous page to get the next page. Preferred over `offset`.
+         * @format address
+         * @example "0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621"
+         */
+        last_account_id?: Address | string;
     };
     params?: RequestParams;
     throwOnError?: ThrowOnError;
@@ -15352,11 +15883,22 @@ type GetJettonHoldersOptions<ThrowOnError extends boolean = false> = {
          */
         limit?: number;
         /**
+         * used only with sort_by=balance; has limit of 9000 rows
          * @min 0
-         * @max 9000
          * @default 0
          */
         offset?: number;
+        /**
+         * address allows unlimited pagination via last_account_id cursor, balance sorting allow getting top holders
+         * @default "balance"
+         */
+        sort_by?: 'balance' | 'address';
+        /**
+         * used only with sort_by=address: the account_id of the last holder from the previous page, to fetch the next page after it
+         * @format address
+         * @example "0:97264395BD65A255A429B11326C84128B7D70FFED7949ABAE3036D506BA38621"
+         */
+        last_account_id?: Address | string;
     };
     params?: RequestParams;
     throwOnError?: ThrowOnError;
@@ -17417,6 +17959,12 @@ type EmulateMessageToWalletOptions<ThrowOnError extends boolean = false> = {
     body: {
         /** @format cell */
         boc: Cell | string;
+        /**
+         * Override the destination wallet address extracted from the BoC. Useful when the BoC was signed with a throwaway key and the real wallet address must be emulated against.
+         * @format address
+         * @example "0:97146a46acc2654y27947f14c4a4b14273e954f78bc017790b41208b0043200b"
+         */
+        addressOverride?: Address | string;
         /** additional per account configuration */
         params?: {
             /**

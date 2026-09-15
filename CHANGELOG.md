@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-09-15
+
+### Added
+
+-   **Migration API**: `getMigrationWallets`, `prepareMigration`
+-   **Jettons pagination**: `last_account_id` cursor on `getJettons` / `getJettonHolders`; `sort_by`
+    on holders
+-   **Emulation**: `addressOverride` on `emulateMessageToWallet`
+-   **Actions / schemas**: `BuyXTR`, `GasRelayFee`, `DefiLiquidPoolAssets`,
+    `NftCollectionMetadataStatus`, `InsufficientFunds`
+-   **Staking**: `PoolImplementationType.Hipo`
+
+### Changed
+
+-   **OpenAPI schema** regenerated from latest TonAPI (`api.yml`, `client.ts`)
+-   **DeFi types**: `DefiAssetAssetType` → `DefiAssetType`, `DefiAsset.assetType` → `DefiAsset.type`
+-   **@ton-api/ton-adapter** bumped to `0.5.2`
+
 ## [0.5.1] - 2026-06-20
 
 ### Fixed

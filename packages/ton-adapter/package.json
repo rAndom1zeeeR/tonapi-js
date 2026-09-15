@@ -1,6 +1,6 @@
 {
     "name": "@ton-api/ton-adapter",
-    "version": "0.5.1",
+    "version": "0.5.2",
     "description": "TonApi adapter for @ton/ton",
     "files": [
         "dist"
@@ -47,7 +47,7 @@
         }
     ],
     "peerDependencies": {
-        "@ton-api/client": "^0.5.1",
+        "@ton-api/client": "^0.5.2",
         "@ton/core": ">=0.60.1"
     },
     "dependencies": {
